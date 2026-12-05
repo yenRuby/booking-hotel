@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>雲悅旅宿管理系統 · Hotel Booking MVP</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">H</div>
+          <div>
+            <div class="brand-title">雲悅旅宿管理系統</div>
+            <div class="brand-sub" id="mode-subtitle">旅客線上訂房前台 · Guest Portal</div>
+          </div>
+        </div>
+
+        <!-- 旅客前台導覽列 -->
+        <nav class="nav-tabs" id="guest-nav" aria-label="旅客前台功能">
+          <button class="nav-tab active" data-tab="booking" type="button">
+            <span class="nav-dot"></span>旅客線上訂房
+          </button>
+          <button class="nav-tab" data-tab="my-orders" type="button">
+            <span class="nav-dot"></span>我的訂單查詢
+          </button>
+        </nav>
+
+        <!-- 櫃檯管理後台導覽列（登入後顯示） -->
+        <nav class="nav-tabs hidden" id="admin-nav" aria-label="櫃檯管理後台功能">
+          <button class="nav-tab" data-tab="orders" type="button">
+            <span class="nav-dot"></span>訂單與付款管理
+          </button>
+          <button class="nav-tab" data-tab="frontdesk" type="button">
+            <span class="nav-dot"></span>櫃檯入住與房務
+          </button>
+          <button class="nav-tab" data-tab="reports" type="button">
+            <span class="nav-dot"></span>營運數據報表
+          </button>
+        </nav>
+
+        <div class="topbar-right">
+          <div class="health-pill" id="health-pill" title="資料庫連線狀態">
+            <span class="health-dot"></span>
+            <span id="health-text">連線檢查中...</span>
+          </div>
+
+          <button type="button" class="btn-topbar" id="btn-open-admin-login">
+            櫃檯管理登入
+          </button>
+
+          <div class="admin-session-group hidden" id="admin-session-group">
+            <span class="admin-role-badge">管理員模式</span>
+            <button type="button" class="btn-topbar btn-topbar-logout" id="btn-admin-logout">
+              登出並返回前台
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- ==================== 前台分頁一：旅客線上訂房 ==================== -->
+      <section class="tab-panel active" id="tab-booking">
+        <div class="page-header">
+          <div>
+            <h1>旅客線上訂房</h1>
+            <p>查詢指定日期區間的即時房型庫存與平日／假日方案價格，送出訂單立即鎖定庫存並寫入價格快照。</p>
+          </div>
+          <span class="hint-chip">開放預訂區間：2026-12-01 ~ 2026-12-31</span>
+        </div>
+
+        <form class="card search-bar" id="availability-form">
+          <div class="form-grid search-grid">
+            <div class="field">
+              <label for="search-check-in">入住日期</label>
+              <input type="date" id="search-check-in" value="2026-12-08" required />
+            </div>
+            <div class="field">
+              <label for="search-check-out">退房日期</label>
+              <input type="date" id="search-check-out" value="2026-12-10" required />
+            </div>
+            <div class="field">
+              <label for="search-guests">入住人數</label>
+              <select id="search-guests">
+                <option value="1">1 位旅客</option>
+                <option value="2" selected>2 位旅客</option>
+                <option value="3">3 位旅客</option>
+                <option value="4">4 位旅客</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="search-quantity">需求間數</label>
+              <select id="search-quantity">
+                <option value="1" selected>1 間</option>
+                <option value="2">2 間</option>
+                <option value="3">3 間</option>
+                <option value="4">4 間</option>
+              </select>
+            </div>
+            <div class="field field-action">
+              <button type="submit" class="btn btn-primary btn-block" id="btn-search-avail">
+                搜尋空房
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <div id="booking-success-banner" class="card success-banner hidden"></div>
+
+        <div class="booking-layout">
+          <div>
+            <div class="section-title-row">
+              <h2>可用房型與方案</h2>
+              <span class="muted" id="avail-summary-text"></span>
+            </div>
+            <div id="availability-results" class="room-results-list">
+              <div class="empty-state">請點擊「搜尋空房」查看可用房型與每日庫存。</div>
+            </div>
+          </div>
+
+          <aside class="card checkout-panel" id="checkout-panel">
+            <div class="checkout-header">
+              <h2>訂房資訊與旅客資料</h2>
+              <span class="badge badge-pending">待付款建單</span>
+            </div>
+
+            <div id="selected-plan-box" class="selected-plan-empty">
+              請先從左側選擇欲預訂的房型與房價方案。
+            </div>
+
+            <form id="create-order-form" class="form-stack">
+              <div class="field">
+                <label for="guest-name">旅客姓名 *</label>
+                <input type="text" id="guest-name" placeholder="例如：王大明" required />
+              </div>
+              <div class="field">
+                <label for="guest-phone">聯絡電話 *</label>
+                <input type="text" id="guest-phone" placeholder="例如：0912-345-678" required />
+              </div>
+              <div class="field">
+                <label for="guest-email">電子郵件 *</label>
+                <input type="email" id="guest-email" placeholder="name@example.com" required />
+              </div>
+              <div class="field">
+                <label for="guest-national-id">身分證字號 / 護照號碼</label>
+                <input type="text" id="guest-national-id" placeholder="選填，例如：A123456789" />
+              </div>
+              <div class="field">
+                <label for="order-notes">訂單備註</label>
+                <textarea id="order-notes" rows="2" placeholder="例如：高樓層、預計晚間抵達"></textarea>
+              </div>
+              <button type="submit" class="btn btn-accent btn-block" id="btn-submit-order" disabled>
+                確認送出訂房訂單
+              </button>
+            </form>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ==================== 前台分頁二：我的訂單查詢 ==================== -->
+      <section class="tab-panel" id="tab-my-orders">
+        <div class="page-header">
+          <div>
+            <h1>我的訂單查詢</h1>
+            <p>輸入「訂單編號」或訂房「手機號碼」，即可檢視訂單明細、付款狀態，並在入住前申請取消訂房。</p>
+          </div>
+          <span class="hint-chip">Demo 範例：ORD202612040004 或 0934-567-890</span>
+        </div>
+
+        <form class="card search-bar" id="guest-lookup-form">
+          <div class="lookup-grid">
+            <div class="field">
+              <label for="guest-order-query">訂單編號 或 聯絡手機號碼</label>
+              <input
+                type="text"
+                id="guest-order-query"
+                placeholder="請輸入訂單編號（如 ORD202612040004）或手機（如 0934-567-890）"
+                required
+              />
+            </div>
+            <div class="field field-action">
+              <button type="submit" class="btn btn-primary btn-block">查詢我的訂單</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="card table-card guest-orders-desktop">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-order-no">訂單編號</th>
+                  <th class="col-guest">旅客資訊</th>
+                  <th class="col-items">訂購房型明細</th>
+                  <th class="col-dates">入住 / 退房日</th>
+                  <th class="num col-amount">應付 / 已付金額</th>
+                  <th class="col-status">訂單狀態</th>
+                  <th class="actions-col">操作</th>
+                </tr>
+              </thead>
+              <tbody id="guest-orders-body">
+                <tr>
+                  <td colspan="7" class="empty-cell">請輸入訂單編號或手機號碼查詢您的訂房紀錄。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="guest-orders-cards" class="guest-orders-cards">
+          <div class="card empty-state">請輸入訂單編號或手機號碼查詢您的訂房紀錄。</div>
+        </div>
+      </section>
+
+      <!-- ==================== 後台分頁一：訂單與付款管理 ==================== -->
+      <section class="tab-panel" id="tab-orders">
+        <div class="page-header">
+          <div>
+            <h1>訂單與付款管理</h1>
+            <p>管理所有訂單狀態流轉、登記訂金／尾款或退款，並可在入住前取消訂單同步釋放庫存。</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="btn-refresh-orders">重新整理</button>
+        </div>
+
+        <div class="card filter-toolbar">
+          <div class="status-pills" id="order-status-pills">
+            <button type="button" class="pill active" data-status="">全部</button>
+            <button type="button" class="pill" data-status="PENDING_PAYMENT">待付款</button>
+            <button type="button" class="pill" data-status="PAID">已付款</button>
+            <button type="button" class="pill" data-status="CONFIRMED">已確認</button>
+            <button type="button" class="pill" data-status="CHECKED_IN">已入住</button>
+            <button type="button" class="pill" data-status="CHECKED_OUT">已退房</button>
+            <button type="button" class="pill" data-status="CANCELLED">已取消</button>
+          </div>
+          <div class="search-inline">
+            <input type="text" id="order-no-filter" placeholder="搜尋單號或手機..." />
+            <button type="button" class="btn btn-secondary" id="btn-search-order-no">查詢</button>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-order-no">訂單編號</th>
+                  <th class="col-guest">旅客資訊</th>
+                  <th class="col-items">訂購房型明細</th>
+                  <th class="col-dates">入住 / 退房日</th>
+                  <th class="num col-amount">總金額 / 已付</th>
+                  <th class="col-status">訂單狀態</th>
+                  <th class="actions-col">操作</th>
+                </tr>
+              </thead>
+              <tbody id="orders-table-body">
+                <tr>
+                  <td colspan="7" class="empty-cell">載入訂單中...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 後台分頁二：櫃檯入住與房務看板 ==================== -->
+      <section class="tab-panel" id="tab-frontdesk">
+        <div class="page-header">
+          <div>
+            <h1>櫃檯入住退房與房務看板</h1>
+            <p>為已確認訂單一鍵分配「乾淨 (CLEAN)」空房辦理入住，退房時自動釋放房間並標記為待清潔。</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="btn-refresh-frontdesk">重新整理看板</button>
+        </div>
+
+        <div class="kpi-grid" id="frontdesk-kpis"></div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2>待入住 / 入住中訂單</h2>
+              <p class="muted small">僅「已確認 (CONFIRMED)」訂單可辦理入住；「已入住 (CHECKED_IN)」可辦理退房。</p>
+            </div>
+            <div class="status-pills" id="frontdesk-order-filter">
+              <button type="button" class="pill active" data-fd-filter="ALL">全部進行中</button>
+              <button type="button" class="pill" data-fd-filter="CONFIRMED">待入住 (已確認)</button>
+              <button type="button" class="pill" data-fd-filter="CHECKED_IN">入住中</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-order-no">訂單編號</th>
+                  <th class="col-guest">旅客</th>
+                  <th class="col-items">訂購房型明細</th>
+                  <th class="col-dates">預計入住 ~ 退房</th>
+                  <th class="col-room-no">分配房號</th>
+                  <th class="col-status">狀態</th>
+                  <th class="actions-col">櫃檯作業</th>
+                </tr>
+              </thead>
+              <tbody id="frontdesk-orders-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <div>
+              <h2>房間與房務狀態總覽</h2>
+              <p class="muted small">實體房間即時狀態；退房後房間會自動轉為「待清潔」，清潔完成可一鍵設為「乾淨」。</p>
+            </div>
+            <div class="status-pills" id="room-status-filter">
+              <button type="button" class="pill active" data-room-filter="ALL">全部房間</button>
+              <button type="button" class="pill" data-room-filter="CLEAN">乾淨</button>
+              <button type="button" class="pill" data-room-filter="DIRTY">待清潔</button>
+              <button type="button" class="pill" data-room-filter="MAINTENANCE">維修中</button>
+              <button type="button" class="pill" data-room-filter="OCCUPIED">入住中</button>
+            </div>
+          </div>
+          <div class="rooms-grid" id="rooms-grid"></div>
+        </div>
+      </section>
+
+      <!-- ==================== 後台分頁三：營運數據報表 ==================== -->
+      <section class="tab-panel" id="tab-reports">
+        <div class="page-header">
+          <div>
+            <h1>營運數據報表</h1>
+            <p>即時統計指定區間之每日住房率與年度每月實收／訂單營業額。</p>
+          </div>
+        </div>
+
+        <div class="card filter-toolbar report-toolbar">
+          <form id="report-filter-form" class="report-controls">
+            <div class="field">
+              <label for="report-start-date">住房率起始日</label>
+              <input type="date" id="report-start-date" value="2026-12-01" required />
+            </div>
+            <div class="field">
+              <label for="report-end-date">住房率結束日</label>
+              <input type="date" id="report-end-date" value="2026-12-31" required />
+            </div>
+            <div class="field">
+              <label for="report-year">營業額統計年份</label>
+              <input type="number" id="report-year" value="2026" min="2020" max="2035" required />
+            </div>
+            <div class="field field-action">
+              <button type="submit" class="btn btn-primary">更新報表</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="kpi-grid" id="report-kpis"></div>
+
+        <div class="reports-grid">
+          <div class="card">
+            <div class="card-header-row">
+              <h2>每日住房率趨勢圖</h2>
+              <span class="muted small" id="occupancy-range-label"></span>
+            </div>
+            <div id="occupancy-chart" class="chart-box"></div>
+            <h3 class="sub-heading">各房型區間住房表現</h3>
+            <div id="roomtype-occupancy-bars" class="bar-breakdown"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <h2>每月營業額統計</h2>
+              <span class="muted small" id="revenue-year-label"></span>
+            </div>
+            <div id="revenue-chart" class="chart-box"></div>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr>
+                    <th>月份</th>
+                    <th class="num">收款總額</th>
+                    <th class="num">退款</th>
+                    <th class="num">淨實收</th>
+                    <th class="num">有效訂單數</th>
+                    <th class="num">訂單認列金額</th>
+                  </tr>
+                </thead>
+                <tbody id="revenue-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <h2>每日住房率明細表</h2>
+          </div>
+          <div class="table-wrap max-h-table">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th>日期</th>
+                  <th class="num">總房數</th>
+                  <th class="num">已訂房數</th>
+                  <th class="num">剩餘可訂</th>
+                  <th class="num">當日住房率</th>
+                  <th style="width: 30%">視覺進度</th>
+                </tr>
+              </thead>
+              <tbody id="occupancy-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== Modal：櫃檯管理員登入 ==================== -->
+    <div class="modal-backdrop hidden" id="admin-login-modal" role="dialog" aria-modal="true">
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <h3>櫃檯管理員登入</h3>
+          <button type="button" class="icon-close" data-close-modal="admin-login-modal">&times;</button>
+        </div>
+        <form id="admin-login-form" class="form-stack">
+          <p class="muted small" style="margin:0">
+            請輸入櫃檯管理密碼以切換至「管理後台模式」，進行訂單付款、入住退房與營運報表管理。
+          </p>
+          <div class="field">
+            <label for="admin-password-input">管理員密碼</label>
+            <input
+              type="password"
+              id="admin-password-input"
+              placeholder="請輸入密碼（預設 admin123）"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="admin-login-modal">取消</button>
+            <button type="submit" class="btn btn-primary" id="btn-submit-admin-login">登入後台</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================== Modal：登記付款 ==================== -->
+    <div class="modal-backdrop hidden" id="payment-modal" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>登記訂單付款 / 退款</h3>
+          <button type="button" class="icon-close" data-close-modal="payment-modal">&times;</button>
+        </div>
+        <form id="payment-form" class="form-stack">
+          <input type="hidden" id="pay-order-id" />
+          <div class="info-strip" id="pay-order-summary"></div>
+          <div class="form-grid two-col">
+            <div class="field">
+              <label for="pay-type">款項類型</label>
+              <select id="pay-type">
+                <option value="FULL">全額付款 (FULL)</option>
+                <option value="DEPOSIT">訂金 (DEPOSIT)</option>
+                <option value="BALANCE">尾款 (BALANCE)</option>
+                <option value="REFUND">退款 (REFUND)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="pay-method">付款方式</label>
+              <select id="pay-method">
+                <option value="CREDIT_CARD">信用卡 (CREDIT_CARD)</option>
+                <option value="CASH">現金 (CASH)</option>
+                <option value="BANK_TRANSFER">銀行轉帳 (BANK_TRANSFER)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="pay-amount">金額 (NT$)</label>
+            <input type="number" id="pay-amount" min="1" step="0.01" required />
+          </div>
+          <div class="field">
+            <label for="pay-note">備註</label>
+            <input type="text" id="pay-note" placeholder="例如：櫃檯刷卡付清" />
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="payment-modal">取消</button>
+            <button type="submit" class="btn btn-primary">確認登記款項</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================== Modal：取消訂單 ==================== -->
+    <div class="modal-backdrop hidden" id="cancel-modal" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>取消訂單確認</h3>
+          <button type="button" class="icon-close" data-close-modal="cancel-modal">&times;</button>
+        </div>
+        <form id="cancel-form" class="form-stack">
+          <input type="hidden" id="cancel-order-id" />
+          <p id="cancel-order-text" class="muted"></p>
+          <div class="field">
+            <label for="cancel-reason">取消原因</label>
+            <input type="text" id="cancel-reason" value="旅客行程變更" required />
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="cancel-modal">返回</button>
+            <button type="submit" class="btn btn-danger">確認取消並釋放庫存</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================== Modal：訂單完整明細 ==================== -->
+    <div class="modal-backdrop hidden" id="order-detail-modal" role="dialog" aria-modal="true">
+      <div class="modal-card modal-lg">
+        <div class="modal-header">
+          <h3>訂單完整明細與稽核紀錄</h3>
+          <button type="button" class="icon-close" data-close-modal="order-detail-modal">&times;</button>
+        </div>
+        <div id="order-detail-content" class="detail-body"></div>
+      </div>
+    </div>
+
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
