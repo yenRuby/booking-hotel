@@ -7,14 +7,18 @@ async function runSeed() {
   const dbName = process.env.DB_NAME || 'hotel_booking_mvp';
   const seedSql = fs.readFileSync(path.join(__dirname, 'seed.sql'), 'utf8');
 
-  const conn = await mysql.createConnection({
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: Number(process.env.DB_PORT || 3306),
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: dbName,
-    multipleStatements: true,
-  });
+const conn = await mysql.createConnection({
+  host: process.env.DB_HOST || '127.0.0.1',
+  port: Number(process.env.DB_PORT || 3306),
+  user: process.env.DB_USER || 'root',
+  password: process.env.DB_PASSWORD || '',
+  database: dbName,
+  multipleStatements: true,
+  ssl: process.env.DB_HOST && process.env.DB_HOST !== '127.0.0.1' 
+    ? { rejectUnauthorized: true } 
+    : undefined,
+});
+
 
   try {
     console.log(`正在清空並重置資料庫 [${dbName}] 的專題展示測試資料...`);
