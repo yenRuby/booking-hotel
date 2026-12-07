@@ -1412,3 +1412,54 @@ textarea:focus {
     max-width: none;
   }
 }
+
+/* Room Type & Rate Plan Management */
+.plan-pill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plan-pill-item {
+  font-size: 12.5px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+}
+
+.rate-plan-edit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rate-plan-edit-row {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+}
+
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.checkbox-inline input[type='checkbox'] {
+  width: auto;
+  min-height: auto;
+  margin: 0;
+}

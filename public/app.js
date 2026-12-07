@@ -29,7 +29,7 @@ const PAYMENT_METHOD_LABEL = {
 };
 
 const GUEST_TABS = ['booking', 'my-orders'];
-const ADMIN_TABS = ['orders', 'frontdesk', 'reports'];
+const ADMIN_TABS = ['orders', 'frontdesk', 'room-management', 'reports'];
 
 const state = {
   isAdmin: false,
@@ -45,6 +45,7 @@ const state = {
   frontdeskFilter: 'ALL',
   rooms: [],
   roomFilter: 'ALL',
+  roomTypes: [],
 };
 
 function escapeHtml(value) {
@@ -169,10 +170,14 @@ function switchTab(tabName) {
     panel.classList.toggle('active', panel.id === `tab-${tabName}`);
   });
 
-  if (tabName === 'orders') {
+  if (tabName === 'booking') {
+    searchAvailability();
+  } else if (tabName === 'orders') {
     loadOrders();
   } else if (tabName === 'frontdesk') {
     loadFrontdeskData();
+  } else if (tabName === 'room-management') {
+    loadRoomTypesManagement();
   } else if (tabName === 'reports') {
     loadReports();
   }
@@ -421,7 +426,6 @@ async function submitCreateOrder(e) {
       full_name: document.getElementById('guest-name').value.trim(),
       phone: document.getElementById('guest-phone').value.trim(),
       email: document.getElementById('guest-email').value.trim(),
-      national_id: document.getElementById('guest-national-id').value.trim() || null,
     },
     check_in_date: sel.check_in_date,
     check_out_date: sel.check_out_date,
@@ -1198,9 +1202,10 @@ function renderRevenueSection(rev) {
     ...rev.months.map((m) => Math.max(m.net_cash_revenue, m.recognized_order_amount))
   );
 
+  const months = rev.months;
   chartEl.innerHTML = `
     <div class="bar-chart">
-      ${rev.months
+      ${months
         .map((m) => {
           const pct = Math.round((m.net_cash_revenue / maxRev) * 100);
           return `
@@ -1228,6 +1233,150 @@ function renderRevenueSection(rev) {
     `
     )
     .join('');
+}
+
+/* ==================== 後台分頁三：房型與房價管理 ==================== */
+
+async function loadRoomTypesManagement() {
+  const tbody = document.getElementById('room-types-table-body');
+  tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">載入房型資料中...</td></tr>';
+
+  try {
+    const roomTypes = await apiFetch('/api/room-types');
+    state.roomTypes = roomTypes;
+
+    if (roomTypes.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">尚無房型資料。</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = roomTypes
+      .map((rt) => {
+        const plansHtml =
+          rt.rate_plans && rt.rate_plans.length > 0
+            ? `<div class="plan-pill-list">${rt.rate_plans
+                .map(
+                  (p) => `
+                <div class="plan-pill-item">
+                  <span>${escapeHtml(p.name)} ${p.includes_breakfast ? '(含早)' : ''}</span>
+                  <strong>${formatMoney(p.price_per_night)}</strong>
+                </div>`
+                )
+                .join('')}</div>`
+            : '<span class="muted small">尚無方案</span>';
+
+        return `
+          <tr>
+            <td class="col-order-no">
+              <div><strong>${escapeHtml(rt.name)}</strong></div>
+              <span class="code-tag">${escapeHtml(rt.code)}</span>
+            </td>
+            <td class="num">${rt.max_occupancy} 人</td>
+            <td class="num"><strong>${formatMoney(rt.base_price)}</strong></td>
+            <td class="num">
+              <div><strong>${rt.total_rooms} 間</strong></div>
+              <div class="muted small">實體房 ${rt.total_physical_rooms} 間</div>
+            </td>
+            <td class="col-items">${plansHtml}</td>
+            <td style="max-width:240px">${escapeHtml(rt.description || '-')}</td>
+            <td class="actions-col">
+              <button type="button" class="btn btn-primary btn-sm btn-edit-room-type" data-id="${rt.id}">
+                編輯
+              </button>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+    showToast(err.message, 'error');
+  }
+}
+
+function openRoomTypeEditModal(roomTypeId) {
+  const rt = state.roomTypes.find((r) => r.id === roomTypeId);
+  if (!rt) return;
+
+  document.getElementById('edit-rt-id').value = rt.id;
+  document.getElementById('edit-rt-meta').innerHTML = `
+    房型代碼：<strong>${escapeHtml(rt.code)}</strong> · 區間最高已訂房數：<strong>${rt.max_booked_rooms || 0} 間</strong>（總間數不可低於此數）
+  `;
+  document.getElementById('edit-rt-name').value = rt.name;
+  document.getElementById('edit-rt-base-price').value = rt.base_price;
+  document.getElementById('edit-rt-max-occ').value = rt.max_occupancy;
+  document.getElementById('edit-rt-total-rooms').value = rt.total_rooms;
+  document.getElementById('edit-rt-total-rooms').min = rt.max_booked_rooms || 0;
+  document.getElementById('edit-rt-desc').value = rt.description || '';
+
+  const plansListEl = document.getElementById('edit-rt-plans-list');
+  if (!rt.rate_plans || rt.rate_plans.length === 0) {
+    plansListEl.innerHTML = '<div class="muted small">此房型尚無可編輯方案。</div>';
+  } else {
+    plansListEl.innerHTML = rt.rate_plans
+      .map(
+        (plan) => `
+      <div class="rate-plan-edit-row" data-plan-id="${plan.id}">
+        <div class="field">
+          <label>方案名稱</label>
+          <input type="text" class="plan-name-input" value="${escapeHtml(plan.name)}" required />
+        </div>
+        <div class="field">
+          <label>每晚價格 (NT$)</label>
+          <input type="number" class="plan-price-input" min="0" step="1" value="${plan.price_per_night}" required />
+        </div>
+        <label class="checkbox-inline" style="margin-top:20px">
+          <input type="checkbox" class="plan-breakfast-input" ${plan.includes_breakfast ? 'checked' : ''} />
+          含早餐
+        </label>
+      </div>`
+      )
+      .join('');
+  }
+
+  openModal('room-type-edit-modal');
+}
+
+async function submitRoomTypeEdit(e) {
+  e.preventDefault();
+  const rtId = document.getElementById('edit-rt-id').value;
+  const saveBtn = document.getElementById('btn-save-room-type');
+
+  const ratePlans = Array.from(document.querySelectorAll('#edit-rt-plans-list .rate-plan-edit-row')).map(
+    (row) => ({
+      id: Number(row.dataset.planId),
+      name: row.querySelector('.plan-name-input').value.trim(),
+      price_per_night: Number(row.querySelector('.plan-price-input').value),
+      includes_breakfast: row.querySelector('.plan-breakfast-input').checked,
+    })
+  );
+
+  const payload = {
+    name: document.getElementById('edit-rt-name').value.trim(),
+    base_price: Number(document.getElementById('edit-rt-base-price').value),
+    max_occupancy: Number(document.getElementById('edit-rt-max-occ').value),
+    total_rooms: Number(document.getElementById('edit-rt-total-rooms').value),
+    description: document.getElementById('edit-rt-desc').value.trim(),
+    rate_plans: ratePlans,
+  };
+
+  saveBtn.disabled = true;
+  saveBtn.textContent = '儲存中...';
+
+  try {
+    const updated = await apiFetch(`/api/rooms/${rtId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    closeModal('room-type-edit-modal');
+    showToast(`房型「${updated.name}」與方案價格已更新！`, 'success');
+    await loadRoomTypesManagement();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = '儲存變更';
+  }
 }
 
 /* ==================== 事件綁定 ==================== */
@@ -1345,7 +1494,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Admin Tab 3: Reports
+  // Admin Tab 3: Room Types & Rate Plans Management
+  document.getElementById('btn-refresh-room-types').addEventListener('click', loadRoomTypesManagement);
+  document.getElementById('room-types-table-body').addEventListener('click', (e) => {
+    const editBtn = e.target.closest('.btn-edit-room-type');
+    if (editBtn) {
+      openRoomTypeEditModal(Number(editBtn.dataset.id));
+    }
+  });
+  document.getElementById('room-type-edit-form').addEventListener('submit', submitRoomTypeEdit);
+
+  // Admin Tab 4: Reports
   document.getElementById('report-filter-form').addEventListener('submit', loadReports);
 
   // 初始載入預設日期空房

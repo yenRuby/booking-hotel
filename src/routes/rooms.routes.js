@@ -30,4 +30,14 @@ router.patch(
   })
 );
 
+// PUT /api/rooms/:id (Admin only - 更新房型名稱、價格、總間數、描述與方案價格)
+router.put(
+  '/:id',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await roomService.updateRoomType(req.params.id, req.body || {});
+    res.json({ success: true, data });
+  })
+);
+
 module.exports = router;

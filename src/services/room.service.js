@@ -37,6 +37,25 @@ async function listRoomTypes({ includeInactive = false } = {}) {
      ORDER BY room_type_id ASC, price_per_night ASC`
   );
 
+  const [invStatsRows] = await pool.query(
+    `SELECT
+       room_type_id,
+       MAX(total_rooms) AS total_rooms,
+       MAX(booked_rooms) AS max_booked_rooms
+     FROM room_type_daily_inventory
+     GROUP BY room_type_id`
+  );
+
+  const invStatsByType = new Map(
+    invStatsRows.map((row) => [
+      row.room_type_id,
+      {
+        total_rooms: Number(row.total_rooms),
+        max_booked_rooms: Number(row.max_booked_rooms),
+      },
+    ])
+  );
+
   const plansByType = new Map();
   for (const plan of ratePlans) {
     if (!plansByType.has(plan.room_type_id)) {
@@ -50,13 +69,19 @@ async function listRoomTypes({ includeInactive = false } = {}) {
     });
   }
 
-  return roomTypes.map((rt) => ({
-    ...rt,
-    base_price: Number(rt.base_price),
-    is_active: Boolean(rt.is_active),
-    total_physical_rooms: Number(rt.total_physical_rooms),
-    rate_plans: plansByType.get(rt.id) || [],
-  }));
+  return roomTypes.map((rt) => {
+    const physicalCount = Number(rt.total_physical_rooms);
+    const invStats = invStatsByType.get(rt.id);
+    return {
+      ...rt,
+      base_price: Number(rt.base_price),
+      is_active: Boolean(rt.is_active),
+      total_physical_rooms: physicalCount,
+      total_rooms: invStats ? invStats.total_rooms : physicalCount,
+      max_booked_rooms: invStats ? invStats.max_booked_rooms : 0,
+      rate_plans: plansByType.get(rt.id) || [],
+    };
+  });
 }
 
 /**
@@ -83,6 +108,233 @@ async function createRoomType({ code, name, max_occupancy, base_price, descripti
 
   const [rows] = await pool.query('SELECT * FROM room_types WHERE id = ?', [result.insertId]);
   return rows[0];
+}
+
+/**
+ * 更新房型資訊（名稱、價格、可住人數、描述、每日總間數與其下屬房價方案）。
+ * 不會影響既有歷史訂單的 order_items 價格快照。
+ */
+async function updateRoomType(roomTypeId, payload = {}) {
+  const id = Number(roomTypeId);
+  if (!Number.isInteger(id) || id < 1) {
+    throw createAppError(400, 'VALIDATION_ERROR', '無效的房型 ID');
+  }
+
+  const {
+    name,
+    base_price,
+    price,
+    max_occupancy,
+    description,
+    total_rooms,
+    is_active,
+    rate_plans,
+  } = payload;
+
+  const effectiveBasePrice = base_price !== undefined ? base_price : price;
+
+  if (name !== undefined && !String(name).trim()) {
+    throw createAppError(400, 'VALIDATION_ERROR', '房型名稱不可為空');
+  }
+  if (effectiveBasePrice !== undefined) {
+    const parsedPrice = Number(effectiveBasePrice);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      throw createAppError(400, 'VALIDATION_ERROR', '價格須為大於等於 0 的數值');
+    }
+  }
+  if (max_occupancy !== undefined) {
+    const parsedOcc = Number(max_occupancy);
+    if (!Number.isInteger(parsedOcc) || parsedOcc < 1) {
+      throw createAppError(400, 'VALIDATION_ERROR', 'max_occupancy 須為大於等於 1 的整數');
+    }
+  }
+  if (total_rooms !== undefined) {
+    const parsedRooms = Number(total_rooms);
+    if (!Number.isInteger(parsedRooms) || parsedRooms < 0) {
+      throw createAppError(400, 'VALIDATION_ERROR', 'total_rooms 須為大於等於 0 的整數');
+    }
+  }
+
+  await withTransaction(async (conn) => {
+    const [existingRows] = await conn.query('SELECT * FROM room_types WHERE id = ? FOR UPDATE', [id]);
+    if (existingRows.length === 0) {
+      throw createAppError(404, 'ROOM_TYPE_NOT_FOUND', `找不到房型 ID: ${roomTypeId}`);
+    }
+    const existing = existingRows[0];
+
+    const nextName = name !== undefined ? String(name).trim() : existing.name;
+    const nextBasePrice =
+      effectiveBasePrice !== undefined
+        ? roundCurrency(Number(effectiveBasePrice))
+        : roundCurrency(existing.base_price);
+    const nextOccupancy =
+      max_occupancy !== undefined ? Number(max_occupancy) : Number(existing.max_occupancy);
+    const nextDescription =
+      description !== undefined
+        ? description === null
+          ? null
+          : String(description).trim()
+        : existing.description;
+    const nextActive =
+      is_active !== undefined ? (is_active ? 1 : 0) : Number(existing.is_active);
+
+    await conn.query(
+      `UPDATE room_types
+       SET name = ?, base_price = ?, max_occupancy = ?, description = ?, is_active = ?
+       WHERE id = ?`,
+      [nextName, nextBasePrice, nextOccupancy, nextDescription, nextActive, id]
+    );
+
+    // 若提供 total_rooms，同步調整每日庫存表之總間數（並檢查不可低於已有訂房數）
+    if (total_rooms !== undefined) {
+      const nextTotalRooms = Number(total_rooms);
+      const [invRows] = await conn.query(
+        `SELECT id, inventory_date, booked_rooms
+         FROM room_type_daily_inventory
+         WHERE room_type_id = ?
+         ORDER BY inventory_date ASC
+         FOR UPDATE`,
+        [id]
+      );
+
+      const conflictRow = invRows.find((r) => Number(r.booked_rooms) > nextTotalRooms);
+      if (conflictRow) {
+        throw createAppError(
+          409,
+          'INVENTORY_CONFLICT',
+          `無法將總間數調整為 ${nextTotalRooms}，因 ${conflictRow.inventory_date} 已有 ${conflictRow.booked_rooms} 間已訂房訂單`
+        );
+      }
+
+      if (invRows.length > 0) {
+        await conn.query(
+          'UPDATE room_type_daily_inventory SET total_rooms = ? WHERE room_type_id = ?',
+          [nextTotalRooms, id]
+        );
+      }
+    }
+
+    // 若同時傳入方案價格列表，一併在交易內更新 rate_plans
+    if (Array.isArray(rate_plans)) {
+      for (const planInput of rate_plans) {
+        const planId = Number(planInput.id);
+        if (!Number.isInteger(planId) || planId < 1) {
+          throw createAppError(400, 'VALIDATION_ERROR', 'rate_plans 中的方案 id 無效');
+        }
+
+        const [planRows] = await conn.query(
+          'SELECT * FROM rate_plans WHERE id = ? AND room_type_id = ? FOR UPDATE',
+          [planId, id]
+        );
+        if (planRows.length === 0) {
+          throw createAppError(
+            404,
+            'RATE_PLAN_NOT_FOUND',
+            `找不到屬於房型 ID ${id} 的房價方案 ID: ${planId}`
+          );
+        }
+        const currentPlan = planRows[0];
+
+        const nextPlanName =
+          planInput.name !== undefined ? String(planInput.name).trim() : currentPlan.name;
+        if (!nextPlanName) {
+          throw createAppError(400, 'VALIDATION_ERROR', '方案名稱不可為空');
+        }
+
+        const nextPlanPrice =
+          planInput.price_per_night !== undefined
+            ? roundCurrency(Number(planInput.price_per_night))
+            : roundCurrency(currentPlan.price_per_night);
+        if (!Number.isFinite(nextPlanPrice) || nextPlanPrice < 0) {
+          throw createAppError(400, 'VALIDATION_ERROR', '方案每晚價格須為大於等於 0 的數值');
+        }
+
+        const nextBreakfast =
+          planInput.includes_breakfast !== undefined
+            ? planInput.includes_breakfast
+              ? 1
+              : 0
+            : Number(currentPlan.includes_breakfast);
+        const nextPlanActive =
+          planInput.is_active !== undefined
+            ? planInput.is_active
+              ? 1
+              : 0
+            : Number(currentPlan.is_active);
+
+        await conn.query(
+          `UPDATE rate_plans
+           SET name = ?, price_per_night = ?, includes_breakfast = ?, is_active = ?
+           WHERE id = ?`,
+          [nextPlanName, nextPlanPrice, nextBreakfast, nextPlanActive, planId]
+        );
+      }
+    }
+  });
+
+  const allTypes = await listRoomTypes({ includeInactive: true });
+  return allTypes.find((rt) => rt.id === id);
+}
+
+/**
+ * 更新單一房價方案（方案名稱、每晚價格、含早、啟用狀態）。
+ */
+async function updateRatePlan(ratePlanId, payload = {}) {
+  const id = Number(ratePlanId);
+  if (!Number.isInteger(id) || id < 1) {
+    throw createAppError(400, 'VALIDATION_ERROR', '無效的房價方案 ID');
+  }
+
+  return withTransaction(async (conn) => {
+    const [rows] = await conn.query('SELECT * FROM rate_plans WHERE id = ? FOR UPDATE', [id]);
+    if (rows.length === 0) {
+      throw createAppError(404, 'RATE_PLAN_NOT_FOUND', `找不到房價方案 ID: ${ratePlanId}`);
+    }
+    const existing = rows[0];
+
+    const nextName = payload.name !== undefined ? String(payload.name).trim() : existing.name;
+    if (!nextName) {
+      throw createAppError(400, 'VALIDATION_ERROR', '方案名稱不可為空');
+    }
+
+    const rawPrice =
+      payload.price_per_night !== undefined ? payload.price_per_night : payload.price;
+    const nextPrice =
+      rawPrice !== undefined
+        ? roundCurrency(Number(rawPrice))
+        : roundCurrency(existing.price_per_night);
+    if (!Number.isFinite(nextPrice) || nextPrice < 0) {
+      throw createAppError(400, 'VALIDATION_ERROR', '方案價格須為大於等於 0 的數值');
+    }
+
+    const nextBreakfast =
+      payload.includes_breakfast !== undefined
+        ? payload.includes_breakfast
+          ? 1
+          : 0
+        : Number(existing.includes_breakfast);
+    const nextActive =
+      payload.is_active !== undefined
+        ? payload.is_active
+          ? 1
+          : 0
+        : Number(existing.is_active);
+
+    await conn.query(
+      `UPDATE rate_plans
+       SET name = ?, price_per_night = ?, includes_breakfast = ?, is_active = ?
+       WHERE id = ?`,
+      [nextName, nextPrice, nextBreakfast, nextActive, id]
+    );
+
+    const [updated] = await conn.query('SELECT * FROM rate_plans WHERE id = ?', [id]);
+    return {
+      ...updated[0],
+      price_per_night: Number(updated[0].price_per_night),
+      includes_breakfast: Boolean(updated[0].includes_breakfast),
+      is_active: Boolean(updated[0].is_active),
+    };
+  });
 }
 
 /**
@@ -340,6 +592,8 @@ async function checkAvailability({ checkInDate, checkOutDate, guests = 1, quanti
 module.exports = {
   listRoomTypes,
   createRoomType,
+  updateRoomType,
+  updateRatePlan,
   listRooms,
   updateRoomHousekeeping,
   checkAvailability,

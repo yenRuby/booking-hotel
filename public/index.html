@@ -35,6 +35,9 @@
           <button class="nav-tab" data-tab="frontdesk" type="button">
             <span class="nav-dot"></span>櫃檯入住與房務
           </button>
+          <button class="nav-tab" data-tab="room-management" type="button">
+            <span class="nav-dot"></span>房型與房價管理
+          </button>
           <button class="nav-tab" data-tab="reports" type="button">
             <span class="nav-dot"></span>營運數據報表
           </button>
@@ -142,10 +145,6 @@
               <div class="field">
                 <label for="guest-email">電子郵件 *</label>
                 <input type="email" id="guest-email" placeholder="name@example.com" required />
-              </div>
-              <div class="field">
-                <label for="guest-national-id">身分證字號 / 護照號碼</label>
-                <input type="text" id="guest-national-id" placeholder="選填，例如：A123456789" />
               </div>
               <div class="field">
                 <label for="order-notes">訂單備註</label>
@@ -324,7 +323,41 @@
         </div>
       </section>
 
-      <!-- ==================== 後台分頁三：營運數據報表 ==================== -->
+      <!-- ==================== 後台分頁三：房型與房價管理 ==================== -->
+      <section class="tab-panel" id="tab-room-management">
+        <div class="page-header">
+          <div>
+            <h1>房型與房價管理</h1>
+            <p>管理飯店房型名稱、基準牌價、每日可售總間數與房價方案；修改後前台將即時同步顯示（歷史訂單價格快照不受影響）。</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="btn-refresh-room-types">重新整理</button>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-order-no">房型代碼 / 名稱</th>
+                  <th class="num">可住人數</th>
+                  <th class="num">基準牌價</th>
+                  <th class="num">每日總間數</th>
+                  <th class="col-items">房價方案與價格</th>
+                  <th>房型描述</th>
+                  <th class="actions-col">操作</th>
+                </tr>
+              </thead>
+              <tbody id="room-types-table-body">
+                <tr>
+                  <td colspan="7" class="empty-cell">載入房型資料中...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 後台分頁四：營運數據報表 ==================== -->
       <section class="tab-panel" id="tab-reports">
         <div class="page-header">
           <div>
@@ -504,6 +537,57 @@
           <div class="modal-actions">
             <button type="button" class="btn btn-secondary" data-close-modal="cancel-modal">返回</button>
             <button type="submit" class="btn btn-danger">確認取消並釋放庫存</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================== Modal：編輯房型與房價 ==================== -->
+    <div class="modal-backdrop hidden" id="room-type-edit-modal" role="dialog" aria-modal="true">
+      <div class="modal-card modal-lg">
+        <div class="modal-header">
+          <h3>編輯房型與房價方案</h3>
+          <button type="button" class="icon-close" data-close-modal="room-type-edit-modal">&times;</button>
+        </div>
+        <form id="room-type-edit-form" class="form-stack">
+          <input type="hidden" id="edit-rt-id" />
+          <div class="info-strip" id="edit-rt-meta"></div>
+
+          <div class="form-grid two-col">
+            <div class="field">
+              <label for="edit-rt-name">房型名稱 *</label>
+              <input type="text" id="edit-rt-name" required />
+            </div>
+            <div class="field">
+              <label for="edit-rt-base-price">基準牌價 (NT$) *</label>
+              <input type="number" id="edit-rt-base-price" min="0" step="1" required />
+            </div>
+          </div>
+
+          <div class="form-grid two-col">
+            <div class="field">
+              <label for="edit-rt-max-occ">最大可住人數 *</label>
+              <input type="number" id="edit-rt-max-occ" min="1" step="1" required />
+            </div>
+            <div class="field">
+              <label for="edit-rt-total-rooms">每日總間數 *</label>
+              <input type="number" id="edit-rt-total-rooms" min="0" step="1" required />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="edit-rt-desc">房型描述</label>
+            <textarea id="edit-rt-desc" rows="2" placeholder="輸入房型特色說明"></textarea>
+          </div>
+
+          <div class="detail-section" style="margin-bottom: 4px">
+            <h4>房價方案價格設定（前台顯示與訂房計價依據）</h4>
+            <div id="edit-rt-plans-list" class="rate-plan-edit-list"></div>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="room-type-edit-modal">取消</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-room-type">儲存變更</button>
           </div>
         </form>
       </div>
